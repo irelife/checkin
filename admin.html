@@ -1739,12 +1739,21 @@ body:not(.v-done) #sec-done{ display:none; }
   }
 
   var _watched = false;
+  /* ★ 12/3）ログイン直後は「控え」で先に一覧を出し、あとでサーバーの一覧が届くと
+       もう一度 show('list') が呼ばれます。そのとき一番上へ戻すと、
+       すでに［新規］などを開いて入力していた人が引き戻されてしまうので、
+       一番上へ戻すのは最初の1回だけにします。 */
+  var _listShown = false;
   function show(which){
     $('#s-list').classList.remove('hide');
     pingStart();
     if(!_watched){ _watched = true; setTimeout(watchSecs, 0); }
     if(which === 'new') goSec('new');
-    else if(which === 'list'){ NOW = 'act'; markSide(); window.scrollTo(0, 0); }
+    else if(which === 'list'){
+      if(_listShown) return;
+      _listShown = true;
+      NOW = 'act'; markSide(); window.scrollTo(0, 0);
+    }
   }
 
   /* ---- 特約の一覧（タイトルを押すと文面が開きます。読むだけです） ----
