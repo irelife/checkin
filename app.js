@@ -499,6 +499,22 @@
     }).filter(Boolean);
   }
 
+  /* ★ 2026/12/3 サイ：アルファプラスビル（＝ノスタルジア）で駐車場を借りる方には、
+       機械式駐車場（HOPS）の操作手順の画像を、しおりに入れます。
+       ・アルファプラスビルの駐車場は機械式だけ。駐車場の欄が空・「なし」なら出しません
+       ・区画番号は、ご入居までに当社で振り分けます（番号がまだ無くても出します） */
+  var MECH_IMG = 'img/alpha_mech_parking_hops.jpg';
+  function isAlphaMech(d){
+    d = d || {};
+    if(!/アルファプラス|ノスタルジア|ALPHA\s*PLUS/i.test(String(d.bldg || ''))) return false;
+    if(d.mech === true || d.mech === '1') return true;
+    var v = String(d.parking || '').trim();
+    return !!v && v !== 'なし';
+  }
+  function mechUrl(){
+    try { return new URL(MECH_IMG, location.href).href; } catch(e){ return MECH_IMG; }
+  }
+
   /* この方の該当特約から、選ばれているものを1つ取り出します */
   function pickedOf(key){
     var have = {};
@@ -513,7 +529,8 @@
 
     /* --- 駐車場 --- */
     var ps = parkList(d.parking);
-    if(ps.length){
+    var noNo = !ps.some(function(x){ return /\d/.test(x.no); });   /* 区画番号がまだ（「機械式」など） */
+    if(ps.length && !(isAlphaMech(d) && noNo)){
       h.push('<div class="iv"><h3>駐車場</h3><div class="row2">' +
         ps.map(function(x, i){
           return '<div>' +
@@ -523,6 +540,18 @@
                  '</div>';
         }).join('') + '</div>' +
         '<p>ご契約の区画以外には、駐車なさらないようお願いいたします。</p></div>');
+    }
+
+    /* --- 機械式駐車場の使い方（アルファプラスビル） --- */
+    if(isAlphaMech(d)){
+      h.push('<div class="iv"><h3>機械式駐車場の使い方</h3>' +
+        (ps.some(function(x){ return /\d/.test(x.no); }) ? '' :
+          '<p>区画番号は、ご入居までに当社で振り分けいたします。</p>') +
+        '<a href="' + MECH_IMG + '" target="_blank" rel="noopener">' +
+        '<img src="' + MECH_IMG + '" alt="HOPS 機械式駐車場 操作手順" ' +
+        'style="width:100%;height:auto;border:1px solid #ddd;border-radius:8px;"></a>' +
+        '<p>画像を押すと、大きく表示されます。<br>' +
+        '装置の動作中に危険や異常を感じたら、すぐに「非常停止」ボタンを押してください。</p></div>');
     }
 
     /* --- 集合ポストのダイヤル --- */
@@ -581,13 +610,20 @@
     var d = DATA || {}, t = [];
 
     var ps = parkList(d.parking);
-    if(ps.length){
+    if(ps.length && !(isAlphaMech(d) && !ps.some(function(x){ return /\d/.test(x.no); }))){
       t.push('■ 駐車場');
       ps.forEach(function(x, i){
         t.push('　' + (ps.length > 1 ? ((i+1) + '台目： ') : '') +
                x.no + ' 番' + (x.kind ? ('・' + x.kind) : ''));
       });
       t.push('　ご契約の区画以外には、駐車なさらないようお願いいたします。');
+      t.push('');
+    }
+    if(isAlphaMech(d)){
+      t.push('■ 機械式駐車場の使い方');
+      if(!ps.some(function(x){ return /\d/.test(x.no); })) t.push('　区画番号は、ご入居までに当社で振り分けいたします。');
+      t.push('　操作手順（画像）： ' + mechUrl());
+      t.push('　装置の動作中に危険や異常を感じたら、すぐに「非常停止」ボタンを押してください。');
       t.push('');
     }
     if(String(d.postDial || '').trim()){
