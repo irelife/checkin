@@ -427,6 +427,12 @@ body:not(.v-done) #sec-done{ display:none; }
   display:flex;align-items:center;justify-content:center;color:var(--ink3);font-size:13px;}
 #s-new .thumb-b img{width:100%;height:100%;object-fit:contain;display:block;}
 #s-new .note{font-size:12.5px;color:var(--ink3);margin:9px 0 0;}
+#s-new #att-list .att{display:flex;align-items:center;gap:12px;padding:10px 14px;margin:0 0 8px;
+  background:var(--fill);border-radius:10px;font-size:14px;}
+#s-new #att-list .att .nm{flex:1;word-break:break-all;}
+#s-new #att-list .att .tag{font-size:11.5px;color:var(--ink3);}
+#s-new #att-list .att button{border:0;background:none;color:var(--ink3);font-size:13px;cursor:pointer;padding:4px 6px;}
+#s-new .att-add{margin-top:6px;}
 
 
 /* いちばん下のボタン */
@@ -1256,6 +1262,16 @@ body:not(.v-done) #sec-done{ display:none; }
         </div>
       </div>
 
+      <div class="sec" id="sec-att">
+        <p class="sec-t">メールに添付するファイル</p>
+        <p class="hint">入居者様へのご案内メールに、一緒に添付してお送りします（1つ5MBまで・合計10MBまで）</p>
+        <div id="att-list"></div>
+        <div class="att-add">
+          <input type="file" id="f-att" multiple>
+          <p class="note" id="att-note">アルファプラスビルで駐車場を借りる方には、機械式駐車場の操作手順が自動で付きます</p>
+        </div>
+      </div>
+
       <div class="sec" id="sec-pick">
         <p class="sec-t">この物件の設定</p>
         <p class="hint">該当項目を選択してください（該当なしの場合は未選択のまま）</p>
@@ -1375,7 +1391,7 @@ body:not(.v-done) #sec-done{ display:none; }
   var CFG = window.APP_CONFIG || {};
   /* ★ 画面の版。手直しをするたび、ここを1つ上げてください。
        左下に出ますので、古いものが出ていないか、その場で分かります。 */
-  var APPV = '2026/11/19 ①';
+  var APPV = '2026/12/3 ①';
   var KEY = '';
   /* ★ v2.9）いま操作している人のお名前。
        完了・取り消し・督促・仲介への連絡のたびに、サーバーへ一緒に送り、
@@ -2008,6 +2024,75 @@ body:not(.v-done) #sec-done{ display:none; }
   $('#cl-none').addEventListener('click', function(){
     $$('#cl-list .cl').forEach(function(e){ e.querySelector('input').checked = false; e.classList.remove('on'); }); });
 
+  /* ---- メールに添付するファイル（2026/12/3） ----
+     サイが部屋ごとにファイルを足せます。送信のときに attachments としてサーバーへ渡し、
+     ご案内メールに添付します。
+     アルファプラスビル（ノスタルジア）で駐車場を借りる方には、機械式駐車場の操作手順（HOPS）を
+     最初から付けておきます（外すこともできます）。 */
+  var ATT = [];            /* {name, type, data(base64), size, auto} */
+  var ATT_MAX = 5*1024*1024, ATT_SUM = 10*1024*1024;
+  var HOPS_ATT = { name:'アルファプラスビル_機械式駐車場_操作手順.jpg', type:'image/jpeg', url:'img/alpha_mech_parking_hops.jpg' };
+  var hopsOff = false;     /* サイが手で外したら、同じ件ではもう付け直しません */
+  function attKB(n){ return n >= 1024*1024 ? (Math.round(n/1024/102.4)/10) + 'MB' : Math.max(1, Math.round(n/1024)) + 'KB'; }
+  function attDraw(){
+    $('#att-list').innerHTML = ATT.map(function(a, i){
+      return '<div class="att"><span class="nm">📎 ' + esc(a.name) + '</span>' +
+        '<span class="tag">' + (a.auto ? '自動で添付・' : '') + attKB(a.size) + '</span>' +
+        '<button type="button" data-i="' + i + '">外す</button></div>';
+    }).join('');
+  }
+  $('#att-list').addEventListener('click', function(e){
+    var b = e.target.closest('button[data-i]'); if(!b) return;
+    var a = ATT.splice(Number(b.getAttribute('data-i')), 1)[0];
+    if(a && a.auto === 'hops') hopsOff = true;
+    attDraw();
+  });
+  function attSum(){ return ATT.reduce(function(t, a){ return t + a.size; }, 0); }
+  function attPush(a){
+    if(a.size > ATT_MAX){ alert(a.name + ' は5MBをこえているので添付できません。'); return false; }
+    if(attSum() + a.size > ATT_SUM){ alert('添付は合計10MBまでです。' + a.name + ' は付けられませんでした。'); return false; }
+    ATT.push(a); attDraw(); return true;
+  }
+  function attB64(blobOrFile){
+    return new Promise(function(ok, ng){
+      var fr = new FileReader();
+      fr.onload = function(){ ok(String(fr.result).replace(/^data:[^,]*,/, '')); };
+      fr.onerror = ng; fr.readAsDataURL(blobOrFile);
+    });
+  }
+  $('#f-att').addEventListener('change', function(){
+    var fs = Array.prototype.slice.call(this.files || []); var el = this;
+    fs.reduce(function(pr, f){
+      return pr.then(function(){ return attB64(f).then(function(d){
+        attPush({ name:f.name, type:f.type || 'application/octet-stream', data:d, size:f.size, auto:'' }); }); });
+    }, Promise.resolve()).then(function(){ el.value = ''; });
+  });
+  function needHops(){
+    var b = ($('#f-bldg').value || '').normalize('NFKC');
+    var pk = parkText();
+    return /アルファプラス|ノスタルジア/.test(b) && !!pk && pk !== 'なし';
+  }
+  var hopsBusy = false;
+  function attAuto(){
+    var has = ATT.some(function(a){ return a.auto === 'hops'; });
+    if(needHops()){
+      if(has || hopsOff || hopsBusy) return;
+      hopsBusy = true;
+      fetch(HOPS_ATT.url).then(function(r){ return r.blob(); }).then(function(bl){
+        return attB64(bl).then(function(d){
+          if(needHops() && !ATT.some(function(a){ return a.auto === 'hops'; }))
+            attPush({ name:HOPS_ATT.name, type:HOPS_ATT.type, data:d, size:bl.size, auto:'hops' });
+        });
+      }).catch(function(){ $('#att-note').textContent = '機械式駐車場の操作手順を読み込めませんでした。お手数ですが手で添付してください。'; })
+        .then(function(){ hopsBusy = false; });
+    } else if(has){
+      ATT = ATT.filter(function(a){ return a.auto !== 'hops'; }); attDraw();
+    }
+  }
+  function attReset(){ ATT = []; hopsOff = false; $('#f-att').value = ''; attDraw(); }
+  ['#f-bldg'].forEach(function(k){ $(k).addEventListener('input', attAuto); $(k).addEventListener('change', attAuto); });
+  ['#f-park','#f-park2','#f-parkt','#f-park2t'].forEach(function(k){ $(k).addEventListener('change', attAuto); });
+
   /* ---- 間取り図 ---- */
   function planReset(){
     planData = null;
@@ -2198,6 +2283,8 @@ body:not(.v-done) #sec-done{ display:none; }
     };
     /* 間取り図は「室内チェック」をお送りするときだけ付けます */
     if(planData && PT.indexOf('room') >= 0) body.plan = { data:planData, name:'madori.jpg' };
+    /* メールに添付するファイル（2026/12/3） */
+    if(ATT.length) body.attachments = ATT.map(function(a){ return { name:a.name, type:a.type, data:a.data }; });
 
     /* 「必須」の欄を、1つずつ見ます。だめなところは、その場に赤字で出します */
     var first = null, allOk = true;
@@ -2282,6 +2369,7 @@ body:not(.v-done) #sec-done{ display:none; }
       resetParts();
       feAllClear();
       planReset();
+      attReset();
       $('#made').classList.add('hide'); $('#made').innerHTML = '';
 
       /* ★ 入居のしおりだけをお送りした件は、ご返信をお待ちするものが
