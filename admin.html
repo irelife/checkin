@@ -1605,7 +1605,22 @@ body:not(.v-done) #sec-done{ display:none; }
         function setv(sel, x){ if(x === undefined || x === null) return; var el = $(sel); if(!el) return;
           el.value = String(x); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
         setv('#f-bldg', v.bldg); setv('#f-room', v.room); setv('#f-name', v.name); setv('#f-mail', v.mail);
-        setv('#f-move', v.moveIn); setv('#f-area', v.area);
+        setv('#f-move', v.moveIn);
+        /* ★ 12/6 サイ）BE から開いたときの決まった形：送るのは「入居のしおり」だけ／エリア＝岡山支店／
+             ゴミの分別＝岡山市／入居者過失による破損＝ホープ少額短期保険／区画No.は決まっていれば1台目に */
+        $$('#pt-list .pt').forEach(function(el){
+          var box = el.querySelector('input'), want = el.getAttribute('data-k') === 'guide';
+          if(box.checked !== want){ box.checked = want; box.dispatchEvent(new Event('change', { bubbles: true })); }
+        });
+        setv('#f-area', v.area || '岡山支店');
+        try{ picksByArea(); }catch(e){}
+        function pickBy(key, word){
+          var sl = $('#pick-list select[data-k="' + key + '"]'); if(!sl) return;
+          var o = Array.prototype.filter.call(sl.options, function(x){ return x.text.indexOf(word) >= 0; })[0];
+          if(o){ sl.value = o.value; sl.dispatchEvent(new Event('change', { bubbles: true })); }
+        }
+        pickBy('ゴミ市', v.garbage || '岡山市');
+        pickBy('破損', v.damage || 'ホープ');
         setv('#f-agco', v.agentCo); setv('#f-agnm', v.agentName); setv('#f-agml', v.agentMail);
         if(v.memo) setv('#f-memo', v.memo);
         if(v.parking) parkPut(v.parking);
