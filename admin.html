@@ -1575,6 +1575,47 @@ body:not(.v-done) #sec-done{ display:none; }
     setTimeout(mailPaint, 0);
     buildPeriod(); buildArea(); drawAll();
     setTimeout(deepGo, 0);   /* LINEのリンクから来たときは、その件を開く */
+    setTimeout(preGo, 0);    /* BE の［入居チェックを開いて送る］から来たときは、中身を入れておく */
+  }
+
+
+  /* ★ 2026/12/6）BE（岡山の管理画面）の［入居チェックを開いて送る］から開いたとき
+       admin.html?pre=〇〇&from=BE の場所 … ログインのあと［新規］を開き、BE が作ったしおりの中身を入れておきます。
+       お客さまの名前やメールは URL には載せず、BE（この PC・Tailscale の中だけ）から読みます。
+       ［作る］はサイが中身を見てから押します（ここでは押しません）。 */
+  var PRE = (function(){
+    try{ var q = new URLSearchParams(location.search);
+         var from = String(q.get('from') || ''), id = String(q.get('pre') || '');
+         /* 読みに行くのは、この PC（localhost）か Tailscale の中（.ts.net）だけ */
+         if(!/^[\w-]+$/.test(id)) return null;
+         if(!/^https?:\/\/(localhost|127\.0\.0\.1)(:\d+)?$/.test(from) && !/^https:\/\/[\w.-]+\.ts\.net$/.test(from)) return null;
+         return { id: id, from: from }; }
+    catch(e){ return null; }
+  })();
+  var _preDone = false;
+  function preGo(){
+    if(_preDone || !PRE) return;
+    _preDone = true;
+    fetch(PRE.from + '/api/shiori?id=' + encodeURIComponent(PRE.id), { cache: 'no-store' })
+      .then(function(r){ return r.json(); })
+      .then(function(d){
+        if(!d || !d.ok || !d.pre){ flash('BE からしおりの中身を読めませんでした。手で入れてください。'); return; }
+        var v = d.pre;
+        show('new');
+        function setv(sel, x){ if(x === undefined || x === null) return; var el = $(sel); if(!el) return;
+          el.value = String(x); el.dispatchEvent(new Event('input', { bubbles: true })); el.dispatchEvent(new Event('change', { bubbles: true })); }
+        setv('#f-bldg', v.bldg); setv('#f-room', v.room); setv('#f-name', v.name); setv('#f-mail', v.mail);
+        setv('#f-move', v.moveIn); setv('#f-area', v.area);
+        setv('#f-agco', v.agentCo); setv('#f-agnm', v.agentName); setv('#f-agml', v.agentMail);
+        if(v.memo) setv('#f-memo', v.memo);
+        if(v.parking) parkPut(v.parking);
+        if(v.postDial && !dialPut(v.postDial)) flash('集合ポストの番号を選択に入れられませんでした。手で選んでください。');
+        try{ attAuto(); }catch(e){}
+        flash('BE のしおりの中身を入れました（' + esc(String(v.bldg || '') + ' ' + String(v.room || '')) + '）。' +
+              (d.check && d.check.length ? '<br>見てほしいところ：' + d.check.map(esc).join('／') : '') +
+              '<br>中身を確かめてから［作る］を押してください。');
+      })
+      .catch(function(){ flash('BE につながりませんでした（Tailscale がオンか確かめてください）。手で入れてください。'); });
   }
 
   /* ---- パスワード（ログイン） ----
