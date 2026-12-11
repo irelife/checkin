@@ -1585,6 +1585,9 @@ body:not(.v-done) #sec-done{ display:none; }
        ［作る］はサイが中身を見てから押します（ここでは押しません）。 */
   var PRE = (function(){
     try{ var q = new URLSearchParams(location.search);
+         /* ★ 12/11）GAS から中身を読む形（BE・Tailscale がなくても開ける）：admin.html?pk=合言葉 */
+         var pk = String(q.get('pk') || '');
+         if(/^[A-Za-z0-9]{10,40}$/.test(pk)) return { pk: pk };
          var from = String(q.get('from') || ''), id = String(q.get('pre') || '');
          /* 読みに行くのは、この PC（localhost）か Tailscale の中（.ts.net）だけ */
          if(!/^[\w-]+$/.test(id)) return null;
@@ -1596,7 +1599,8 @@ body:not(.v-done) #sec-done{ display:none; }
   function preGo(){
     if(_preDone || !PRE) return;
     _preDone = true;
-    fetch(PRE.from + '/api/shiori?id=' + encodeURIComponent(PRE.id), { cache: 'no-store' })
+    var SHPRE_GAS = 'https://script.google.com/macros/s/AKfycbxryy2YABkYL5PMqILMy6LtZkpvzYooBcKW0iXAnEBSOGo3vGbr7geB4-sVN-4-l04/exec';
+    fetch(PRE.pk ? SHPRE_GAS + '?a=shpre&k=' + encodeURIComponent(PRE.pk) : PRE.from + '/api/shiori?id=' + encodeURIComponent(PRE.id), { cache: 'no-store' })
       .then(function(r){ return r.json(); })
       .then(function(d){
         if(!d || !d.ok || !d.pre){ flash('BE からしおりの中身を読めませんでした。手で入れてください。'); return; }
@@ -1623,6 +1627,7 @@ body:not(.v-done) #sec-done{ display:none; }
         pickBy('破損', v.damage || 'ホープ');
         setv('#f-agco', v.agentCo); setv('#f-agnm', v.agentName); setv('#f-agml', v.agentMail);
         if(v.memo) setv('#f-memo', v.memo);
+        if(v.extra) setv('#f-extra', v.extra);
         if(v.parking) parkPut(v.parking);
         if(v.postDial && !dialPut(v.postDial)) flash('集合ポストの番号を選択に入れられませんでした。手で選んでください。');
         try{ attAuto(); }catch(e){}
@@ -1630,7 +1635,7 @@ body:not(.v-done) #sec-done{ display:none; }
               (d.check && d.check.length ? '<br>見てほしいところ：' + d.check.map(esc).join('／') : '') +
               '<br>中身を確かめてから［作る］を押してください。');
       })
-      .catch(function(){ flash('BE につながりませんでした（Tailscale がオンか確かめてください）。手で入れてください。'); });
+      .catch(function(){ flash(PRE.pk ? 'しおりの中身を読めませんでした（通信）。少しおいて開き直すか、手で入れてください。' : 'BE につながりませんでした（Tailscale がオンか確かめてください）。手で入れてください。'); });
   }
 
   /* ---- パスワード（ログイン） ----
@@ -2097,6 +2102,9 @@ body:not(.v-done) #sec-done{ display:none; }
   var ATT = [];            /* {name, type, data(base64), size, auto} */
   var ATT_MAX = 5*1024*1024, ATT_SUM = 10*1024*1024;
   var HOPS_ATT = { name:'アルファプラスビル_機械式駐車場_操作手順.jpg', type:'image/jpeg', url:'img/alpha_mech_parking_hops.jpg' };
+  /* ★ 12/11 サイ）2枚目に立面図（どこが A／B か）。操作手順と一緒に自動で付けます */
+  var ELEV_ATT = { name:'アルファプラスビル_機械式駐車場_立面図.pdf', type:'application/pdf', url:'img/alpha_mech_parking_elev.pdf' };
+  var elevBusy = false, elevOff = false;
   var hopsOff = false;     /* サイが手で外したら、同じ件ではもう付け直しません */
   function attKB(n){ return n >= 1024*1024 ? (Math.round(n/1024/102.4)/10) + 'MB' : Math.max(1, Math.round(n/1024)) + 'KB'; }
   function attDraw(){
@@ -2110,13 +2118,18 @@ body:not(.v-done) #sec-done{ display:none; }
     var b = e.target.closest('button[data-i]'); if(!b) return;
     var a = ATT.splice(Number(b.getAttribute('data-i')), 1)[0];
     if(a && a.auto === 'hops') hopsOff = true;
+    if(a && a.auto === 'elev') elevOff = true;
     attDraw();
   });
   function attSum(){ return ATT.reduce(function(t, a){ return t + a.size; }, 0); }
   function attPush(a){
     if(a.size > ATT_MAX){ alert(a.name + ' は5MBをこえているので添付できません。'); return false; }
     if(attSum() + a.size > ATT_SUM){ alert('添付は合計10MBまでです。' + a.name + ' は付けられませんでした。'); return false; }
-    ATT.push(a); attDraw(); return true;
+    ATT.push(a);
+    /* ★ 12/11）機械式駐車場は 1枚目＝操作手順、2枚目＝立面図 の順にそろえます */
+    var rk = function(x){ return x.auto === 'hops' ? 0 : x.auto === 'elev' ? 1 : 2; };
+    ATT = ATT.map(function(x, i){ return { x:x, i:i }; }).sort(function(p, q){ return (rk(p.x) - rk(q.x)) || (p.i - q.i); }).map(function(o){ return o.x; });
+    attDraw(); return true;
   }
   function attB64(blobOrFile){
     return new Promise(function(ok, ng){
@@ -2139,6 +2152,21 @@ body:not(.v-done) #sec-done{ display:none; }
   }
   var hopsBusy = false;
   function attAuto(){
+    var hasE = ATT.some(function(a){ return a.auto === 'elev'; });
+    if(needHops()){
+      if(!(hasE || elevOff || elevBusy)){
+      elevBusy = true;
+      fetch(ELEV_ATT.url).then(function(r){ return r.blob(); }).then(function(bl){
+        return attB64(bl).then(function(d){
+          if(needHops() && !ATT.some(function(a){ return a.auto === 'elev'; }))
+            attPush({ name:ELEV_ATT.name, type:ELEV_ATT.type, data:d, size:bl.size, auto:'elev' });
+        });
+      }).catch(function(){ $('#att-note').textContent = '機械式駐車場の立面図を読み込めませんでした。お手数ですが手で添付してください。'; })
+        .then(function(){ elevBusy = false; });
+      }
+    } else if(hasE){
+      ATT = ATT.filter(function(a){ return a.auto !== 'elev'; }); attDraw();
+    }
     var has = ATT.some(function(a){ return a.auto === 'hops'; });
     if(needHops()){
       if(has || hopsOff || hopsBusy) return;
@@ -2154,7 +2182,7 @@ body:not(.v-done) #sec-done{ display:none; }
       ATT = ATT.filter(function(a){ return a.auto !== 'hops'; }); attDraw();
     }
   }
-  function attReset(){ ATT = []; hopsOff = false; $('#f-att').value = ''; attDraw(); }
+  function attReset(){ ATT = []; hopsOff = false; elevOff = false; $('#f-att').value = ''; attDraw(); }
   ['#f-bldg'].forEach(function(k){ $(k).addEventListener('input', attAuto); $(k).addEventListener('change', attAuto); });
   ['#f-park','#f-park2','#f-parkt','#f-park2t'].forEach(function(k){ $(k).addEventListener('change', attAuto); });
 
