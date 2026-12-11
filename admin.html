@@ -1634,6 +1634,9 @@ body:not(.v-done) #sec-done{ display:none; }
         flash('BE のしおりの中身を入れました（' + esc(String(v.bldg || '') + ' ' + String(v.room || '')) + '）。' +
               (d.check && d.check.length ? '<br>見てほしいところ：' + d.check.map(esc).join('／') : '') +
               '<br>中身を確かめてから［作る］を押してください。');
+        /* ★ 12/11）一覧の表示があとから上へ戻すことがあるので、少しおいて「新規」へ戻します */
+        setTimeout(function(){ try{ goSec('new', true); }catch(e){} }, 400);
+        setTimeout(function(){ try{ goSec('new', true); }catch(e){} }, 1500);
       })
       .catch(function(){ flash(PRE.pk ? 'しおりの中身を読めませんでした（通信）。少しおいて開き直すか、手で入れてください。' : 'BE につながりませんでした（Tailscale がオンか確かめてください）。手で入れてください。'); });
   }
