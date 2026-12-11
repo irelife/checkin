@@ -1160,7 +1160,7 @@ body:not(.v-done) #sec-done{ display:none; }
 
           <div class="fr">
             <label class="f" for="f-mail">メールアドレス<span class="req">必須</span></label>
-            <input type="email" id="f-mail" inputmode="email" placeholder="例: taro@example.com" data-need>
+            <input type="email" id="f-mail" inputmode="email" autocomplete="off" placeholder="例: taro@example.com" data-need>
             <p class="fe"></p>
           </div>
 
@@ -1635,8 +1635,11 @@ body:not(.v-done) #sec-done{ display:none; }
               (d.check && d.check.length ? '<br>見てほしいところ：' + d.check.map(esc).join('／') : '') +
               '<br>中身を確かめてから［作る］を押してください。');
         /* ★ 12/11）一覧の表示があとから上へ戻すことがあるので、少しおいて「新規」へ戻します */
-        setTimeout(function(){ try{ goSec('new', true); }catch(e){} }, 400);
-        setTimeout(function(){ try{ goSec('new', true); }catch(e){} }, 1500);
+        /* ★ 12/11 サイ）スマホでログインのあとメール欄だけ空になった→ ブラウザの自動入力などに上書きされても、空ならもう一度入れます */
+        var keepMail = function(){ try{ var em = $('#f-mail'); if(v.mail && em && em.value.trim() !== String(v.mail).trim()) setv('#f-mail', v.mail); }catch(e){} };
+        setTimeout(function(){ try{ keepMail(); goSec('new', true); }catch(e){} }, 400);
+        setTimeout(function(){ try{ keepMail(); goSec('new', true); }catch(e){} }, 1500);
+        setTimeout(keepMail, 4000);
       })
       .catch(function(){ flash(PRE.pk ? 'しおりの中身を読めませんでした（通信）。少しおいて開き直すか、手で入れてください。' : 'BE につながりませんでした（Tailscale がオンか確かめてください）。手で入れてください。'); });
   }
@@ -2454,6 +2457,7 @@ body:not(.v-done) #sec-done{ display:none; }
     veil(true);
     post(body).then(function(res){
       veil(false);
+      shsNotify(body, res, '');
       if(!res.ok){ $('#new-err').textContent = res.err || '作成できませんでした。'; return; }
       /* 書きかけを消します（エリアと仲介は、続けて作れるよう残します）。
          特約の印は、最初の状態にそろえ直します。 */
@@ -2503,9 +2507,27 @@ body:not(.v-done) #sec-done{ display:none; }
                 ? 'ご返信をお待ちするものがありませんので、この件は「完了」に入れました。'
                 : 'パスワードは、下のカードを押すとご確認いただけます。'));
       }
-    }).catch(function(){ veil(false); $('#new-err').textContent = '通信できませんでした。'; });
+    }).catch(function(){ veil(false); $('#new-err').textContent = '通信できませんでした。'; shsNotify(body, null, '通信できませんでした（入居チェックの返事なし）'); });
   }
   $('#new-go').addEventListener('click', function(){ create(true); });
+
+  /* ★ 12/12 サイ「しおりは送ったら必ず分かるように」：［作る］の結果を、岡山の通知 GAS へ知らせます。
+       あちらで ①岡山Gmail に控え ②LINE に黄色「📤 しおりを送りました」③送れなかったら赤いカード を出します。
+       知らせが届かなくても、この画面の動きは変わりません（待たない・失敗しても何もしない）。 */
+  function shsNotify(body, res, err){
+    try{
+      var ok = !!(res && res.ok && !res.mailWarn);
+      fetch('https://script.google.com/macros/s/AKfycbxryy2YABkYL5PMqILMy6LtZkpvzYooBcKW0iXAnEBSOGo3vGbr7geB4-sVN-4-l04/exec', {
+        method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'},
+        body: JSON.stringify({ a:'shsent', k:'irl-shs-4Tq8', ok: ok,
+          warn: res && res.mailWarn ? String(res.mailWarn) : '',
+          err: err || (res && !res.ok ? String(res.err || '作成できませんでした') : ''),
+          bldg: body.bldg, room: body.room, name: body.name, to: body.mail,
+          parts: (function(){ try{ return partLabel(body.parts); }catch(e){ return ''; } })(),
+          who: body.who || '' })
+      }).catch(function(){});
+    }catch(e){}
+  }
 
   /* ---- 一覧 ---- */
   var FILT = '';   /* 押している札。'' のときは、すべて出します */
