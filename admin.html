@@ -742,6 +742,8 @@ body:not(.v-done) #sec-done{ display:none; }
 .fd-a .btn.sm{margin:0;}
 .fd-note{margin:8px 2px 0;font-size:12px;line-height:1.7;color:var(--ink3);}
 .fd-back{margin:0 0 14px;}
+.br-back{grid-column:1/-1;justify-self:start;margin:0 0 4px;}
+.br-none{grid-column:1/-1;color:var(--ink2);font-size:14px;}
 .btn.sm.ng{background:var(--ng);color:#fff;}
 
 /* 前の方の記録を消すときの、おたずね */
@@ -1781,7 +1783,11 @@ body:not(.v-done) #sec-done{ display:none; }
   /* 完了の画面から、ふだんの画面へ戻ります */
   (function(){
     var b = document.getElementById('done-back');
-    if(b) b.addEventListener('click', function(){ goSec('act'); });
+    if(b) b.addEventListener('click', function(){
+      /* 支店を開いているときは、まず支店の一覧へ戻ります */
+      if(BRANCH){ BRANCH = ''; FOLD = ''; drawAll(); try{ window.scrollTo(0, 0); }catch(e){} return; }
+      goSec('act');
+    });
   })();
   function markSide(){
     $$('#tabs3 .sd-i').forEach(function(b){
@@ -2778,6 +2784,7 @@ body:not(.v-done) #sec-done{ display:none; }
       if(!KEY) return;
       FILT = '';                    /* 数字の絞り込みは外します */
       FOLD = '';                    /* まとめも閉じます */
+      BRANCH = '';                  /* 完了は支店の一覧から */
       drawAll();
       goSec(k);
     });
@@ -3065,6 +3072,35 @@ body:not(.v-done) #sec-done{ display:none; }
   var SEL  = '';
   /* ★ v2.12）いま開いている「物件のまとめ」の名前。空なら開いていません */
   var FOLD = '';
+  /* ★ 2026/12/14 サイ）完了は、まず支店ごとのフォルダで出します。
+       数がふえても、支店をえらんでから物件のまとめを見るので、一覧が長くなりません。
+       ・BRANCH … いま開いている支店（'' は支店の一覧）
+       ・エリアの絞り込みで支店をえらんだとき、物件名で探しているときは、支店の一覧を飛ばします */
+  var BRANCH = '';
+  var BRANCH_ORDER = ['福山本社', '福山支店', '倉敷支店', '岡山支店'];
+  var BRANCH_NONE  = 'エリア未設定';
+  function brKey(r){ return String(r && r.area || '').trim() || BRANCH_NONE; }
+  function brOn(){ return !!BRANCH && !$('#f-far').value; }
+  function inBranch(r){ return !brOn() || brKey(r) === BRANCH; }
+  function branchHtml(rows){
+    var names = BRANCH_ORDER.slice();
+    rows.forEach(function(r){ var b = brKey(r); if(names.indexOf(b) < 0) names.push(b); });
+    return names.map(function(name){
+      var g = rows.filter(function(r){ return brKey(r) === name; });
+      if(!g.length && BRANCH_ORDER.indexOf(name) < 0) return '';
+      var seen = {}, bl = [];
+      g.forEach(function(r){ var k = bKey(r); if(!seen[k]){ seen[k] = 1; bl.push(String(r.bldg||'').trim() || k); } });
+      var head = bl.slice(0, 5).join('、') + (bl.length > 5 ? ' ほか' : '');
+      return '<div class="item fold br" data-branch="' + esc(name) + '" data-nm="' + esc(name) + '">' +
+        '<div class="i-tile"><span class="i-ic big fd">' + svg('fold') +
+          (g.length ? '<i class="i-n">' + g.length + '</i>' : '') + '</span></div>' +
+        '<div class="i-tx"><b>' + esc(name) + '</b>' +
+          '<span class="i-sub">' + g.length + ' 件　／　' + bl.length + ' 物件</span>' +
+          '<span class="i-tag">完了</span>' +
+          '<p class="i-desc">' + (g.length ? esc(head) : 'まだありません') + '</p>' +
+        '</div></div>';
+    }).join('');
+  }
   var DC   = {};
   var DERR = {};   /* 読み込めなかったとき、その理由 */
 
@@ -3453,6 +3489,24 @@ body:not(.v-done) #sec-done{ display:none; }
     /* ★ v2.12）完了は、同じ物件をひとまとめにします。
          探しているときは、まとめずに1件ずつ出します。 */
     if(k === 'done' && !q && FILT === ''){
+      /* ★ 12/14）支店をえらぶ前は、支店のフォルダだけを出します */
+      if(!$('#f-far').value && !BRANCH){
+        box.innerHTML = branchHtml(rows);
+        if(FOLD){ FOLD = ''; SEL = ''; detailOpen(false); }
+        return true;
+      }
+      if(brOn()){
+        rows = rows.filter(inBranch);
+        var back = '<button type="button" class="btn sm ghost act-brback br-back">← 支店の一覧にもどる</button>';
+        if(!rows.length){
+          box.innerHTML = back + '<p class="br-none">' + esc(BRANCH) + ' の完了はまだありません。</p>';
+          return true;
+        }
+        box.innerHTML = back + foldRows(rows).map(cardOf).join('');
+        var st2 = FOLD && rows.some(function(x){ return bKey(x) === FOLD; });
+        if(FOLD && !st2){ FOLD = ''; SEL = ''; detailOpen(false); }
+        return true;
+      }
       box.innerHTML = foldRows(rows).map(cardOf).join('');
       var still = FOLD && rows.some(function(x){ return bKey(x) === FOLD; });
       if(FOLD && !still){ FOLD = ''; SEL = ''; detailOpen(false); }
@@ -3921,7 +3975,7 @@ body:not(.v-done) #sec-done{ display:none; }
     /* ★ v2.12）まとめを開いているときは、中の一覧を出します */
     if(FOLD && !SEL){
       var g = ROWS.filter(function(x){
-        return String(x.status||'') === '完了' && inDonePeriod(x) && bKey(x) === FOLD; });
+        return String(x.status||'') === '完了' && inDonePeriod(x) && bKey(x) === FOLD && inBranch(x); });
       if(!g.length){ FOLD = ''; el.innerHTML = ''; detailOpen(false); return; }
       el.innerHTML = foldHtml(FOLD, g);
       $('#d-title').textContent = FOLD;
@@ -4062,7 +4116,7 @@ body:not(.v-done) #sec-done{ display:none; }
     var rows;
     if(fold){
       rows = ROWS.filter(function(r){
-        return String(r.status||'') === '完了' && bKey(r) === fold && inDonePeriod(r);
+        return String(r.status||'') === '完了' && bKey(r) === fold && inDonePeriod(r) && inBranch(r);
       });
     }else{
       rows = ROWS.filter(function(r){ return r.id === one; });
@@ -4341,6 +4395,10 @@ body:not(.v-done) #sec-done{ display:none; }
       if(b.classList.contains('act-open')){
         ev.stopPropagation(); selectRow(b.getAttribute('data-id'), true); return;
       }
+      if(b.classList.contains('act-brback')){
+        ev.stopPropagation(); BRANCH = ''; FOLD = ''; drawAll();
+        try{ window.scrollTo(0, 0); }catch(e){} return;
+      }
       if(b.classList.contains('act-back')){
         ev.stopPropagation(); SEL = ''; markSel(); paint(); return;
       }
@@ -4367,6 +4425,11 @@ body:not(.v-done) #sec-done{ display:none; }
     /* 左のカードを押したら、その1件をひらきます */
     var it = t.closest('#doc .item');
     if(!it) return;
+    var bk = it.getAttribute('data-branch');
+    if(bk){                                   /* 支店のフォルダ */
+      BRANCH = bk; FOLD = ''; drawAll();
+      try{ window.scrollTo(0, 0); }catch(e){} return;
+    }
     var fk = it.getAttribute('data-fold');
     if(fk){ selectFold(fk); return; }        /* まとめの1枚 */
     selectRow(it.getAttribute('data-id'));
