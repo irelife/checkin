@@ -1566,7 +1566,10 @@ body:not(.v-done) #sec-done{ display:none; }
     _lastAuto = Date.now();     /* 読んだばかりなので、自動の読み直しは1分あけます */
     /* ★ 消したことが確かなものは、入れません（戻ってこないように） */
     ROWS = goneFilter(o.rows);
-    if(o.areas && o.areas.length) AREAS = o.areas;
+    /* ★ 12/20 サイ「福山本社、福山支店は一緒だから、福山本社の方に入れて。福山支店はいりません」
+         記録の中身（シート）は消さず、画面では 福山支店 → 福山本社 として数え、選択肢から福山支店を外します */
+    ROWS.forEach(function(r){ if(r && String(r.area || '').trim() === '福山支店') { r.areaOrig = r.area; r.area = '福山本社'; } });
+    if(o.areas && o.areas.length) AREAS = o.areas.filter(function(a){ return String(a).trim() !== '福山支店'; });
     if(o.remindMax !== undefined){ RM_MAX = Number(o.remindMax)||0;
                                    RM_EVERY = Number(o.remindEvery)||0; }
     if(o.doneAfterRemind !== undefined) DONE_AFTER_REMIND = (o.doneAfterRemind === true);
@@ -3077,7 +3080,7 @@ body:not(.v-done) #sec-done{ display:none; }
        ・BRANCH … いま開いている支店（'' は支店の一覧）
        ・エリアの絞り込みで支店をえらんだとき、物件名で探しているときは、支店の一覧を飛ばします */
   var BRANCH = '';
-  var BRANCH_ORDER = ['福山本社', '福山支店', '倉敷支店', '岡山支店'];
+  var BRANCH_ORDER = ['福山本社', '倉敷支店', '岡山支店'];   /* 12/20 福山支店は福山本社にまとめた */
   var BRANCH_NONE  = 'エリア未設定';
   function brKey(r){ return String(r && r.area || '').trim() || BRANCH_NONE; }
   function brOn(){ return !!BRANCH && !$('#f-far').value; }
