@@ -2,7 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>check｜管理</title>
 <style>
 /* =====================================================================
@@ -166,6 +166,15 @@ main{max-width:none;margin:0;padding:0;}
   #doc{padding:20px 16px 70px;}
   .doc-h1{font-size:25px;}
   .sec{margin-top:34px;scroll-margin-top:152px;}
+}
+/* ★ 12/20 サイ：iPhone（LINE の中のブラウザ）で画面が上下左右にフラフラ動く・左が切れる。
+     iOS は 16px より小さい入力欄に触ると勝手に拡大して横にずれるので、入力欄は 16px にそろえ、
+     横にはみ出さないようにします（拡大も止めます）。 */
+html,body{max-width:100vw;overflow-x:clip;overscroll-behavior-x:none;}   /* clip＝上の帯（sticky）はそのまま動く */
+input,textarea,select{max-width:100%;box-sizing:border-box;}
+@media (max-width:860px){
+  input,textarea,select,#side .sd-find input{font-size:16px !important;}
+  #doc,#s-new{max-width:100%;box-sizing:border-box;}
 }
 #s-new{max-width:720px;margin:0 auto;}
 #s-key{max-width:none;}
