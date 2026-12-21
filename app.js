@@ -276,6 +276,30 @@
   }
   function clear(){ try{ localStorage.removeItem(KEY); }catch(e){} }
 
+  /* ★ 12/21 サイ「入居のしおりを開くを押したら確定」（ソル②）：
+       しおりを開いて、画面にさわった（タップ・クリック・キー・ホイール）ときだけ、岡山の通知 GAS へ「開いた」を1回知らせます。
+       さわらずに開いただけ（メールのセキュリティの自動アクセス）は知らせません。
+       管理画面を使っている端末（合言葉が入っている端末）からは「社内」として知らせ、受領に数えません。
+       知らせが届かなくても、この画面の動きは変わりません（待たない・失敗しても何もしない）。 */
+  var _shoSent = false, _shoTypes = ['pointerdown','touchstart','keydown','wheel'];
+  function shoArm(){
+    if(_shoSent){ return; }
+    var staff = false; try{ staff = !!localStorage.getItem('ire_checkin_key'); }catch(e){}
+    var go = function(){
+      if(_shoSent){ return; } _shoSent = true;
+      _shoTypes.forEach(function(t){ window.removeEventListener(t, go, true); });
+      try{
+        fetch('https://script.google.com/macros/s/AKfycbxryy2YABkYL5PMqILMy6LtZkpvzYooBcKW0iXAnEBSOGo3vGbr7geB4-sVN-4-l04/exec', {
+          method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'},
+          body: JSON.stringify({ a:'shopen', k:'irl-sho-8Kp3', id: ID,
+            bldg: (DATA && DATA.bldg) || '', room: (DATA && DATA.room) || '',
+            staff: staff, human: true, auto: !!LNK })
+        }).catch(function(){});
+      }catch(e){}
+    };
+    _shoTypes.forEach(function(t){ window.addEventListener(t, go, { capture:true, passive:true }); });
+  }
+
   /* ---------- パスワード ---------- */
   function openIt(auto){
     var p = auto ? String(auto).toUpperCase().trim()
@@ -294,6 +318,7 @@
       CLOSED = !!res.closed;
       passSave(p);                               /* 次から、入れずに開けます */
       readParts();                               /* 何をお送りしたかを見ます */
+      if(PART.guide){ shoArm(); }                /* 12/21 しおりを開いた記録（受領の確認） */
       /* 「お部屋のご案内」は、入居のしおりをお送りした方だけにお出しします */
       $('#btn-info').classList.toggle('hide', !PART.guide);
 
