@@ -296,6 +296,14 @@
             staff: staff, human: true, auto: !!LNK })
         }).catch(function(){});
       }catch(e){}
+      /* ★ 12/25 入居チェック自身のGASにも「開いた」を記録します（管理画面に「開封済み」を出し、社内へ知らせるため）。
+           パスワードは、いま開けているこの画面が持っているものです。失敗しても、この画面の動きは変わりません。 */
+      try{
+        fetch(CFG.GAS_URL, {
+          method:'POST', mode:'no-cors', headers:{'Content-Type':'text/plain;charset=utf-8'},
+          body: JSON.stringify({ action:'sopen', id: ID, pass: PASS || '', staff: staff })
+        }).catch(function(){});
+      }catch(e){}
     };
     _shoTypes.forEach(function(t){ window.addEventListener(t, go, { capture:true, passive:true }); });
   }

@@ -1410,7 +1410,7 @@ body:not(.v-done) #sec-done{ display:none; }
   var CFG = window.APP_CONFIG || {};
   /* ★ 画面の版。手直しをするたび、ここを1つ上げてください。
        左下に出ますので、古いものが出ていないか、その場で分かります。 */
-  var APPV = '2026/12/25 ①';
+  var APPV = '2026/12/25 ③';
   var KEY = '';
   var ADMIN_VERIFIED = false;
   /* ★ v2.9）いま操作している人のお名前。
@@ -2850,7 +2850,7 @@ body:not(.v-done) #sec-done{ display:none; }
     ROWS.forEach(function(r){
       var st = String(r.status||'');
       if(st === '取消') return;
-      if(st === '完了' || (guideOnly(r) && !mailNg(r))){
+      if(st === '完了' && !shioriMailAttention_(r)){
         /* ★完了の件数は、一覧と同じ「その年の分」で数えます。
              （探している言葉には左右されません） */
         if(doneInYear(r)) n.done++;
@@ -3014,14 +3014,13 @@ body:not(.v-done) #sec-done{ display:none; }
     return Number(r.remind||0) > 0 && !r.remindNext;
   }
   function needAct(r){
-    return String(r.status||'') === '返信済' && !agWait(r);
+    return shioriMailAttention_(r) || (String(r.status||'') === '返信済' && !agWait(r));
   }
   function inSec(r, k){
     var st = String(r.status||'');
     if(st === '取消') return false;
-    /* しおりだけの件は、送った時点で完了です。
-       （メールが届かなかった件だけは、お手当てが要りますので外します） */
-    if(guideOnly(r) && !mailNg(r)) return k === 'done';
+    /* 不達の表示だけは、既に完了欄にあっても確認側に戻す。保存状態は変えない。 */
+    if(shioriMailAttention_(r)) return k === 'act';
     if(k === 'done') return st === '完了';
     if(k === 'act')  return needAct(r);
     return st !== '完了' && !needAct(r);      /* 待ち */
@@ -3068,19 +3067,20 @@ body:not(.v-done) #sec-done{ display:none; }
     var st = String(r.status || '');
     var chk = Number(r.noCheck || 0);
 
+    if(guideOnly(r) || shioriMailAttention_(r)){
+      var s = shioriMailView_(r, null);
+      if(s.bounced) return ['しおりのメールが不達です', '宛先をご確認ください。'];
+      if(s.failed) return ['しおりのメール送信に失敗しました', '送信先と送信結果をご確認ください。'];
+      if(s.sent) return ['しおりのメールを送信しました', '送信・不達・閲覧操作を個別に表示します。'];
+      return ['しおりのメール送信は未確認です', '作成しただけでは送信済みになりません。'];
+    }
     /* 届かなかった件は、いちばんに、そのことをお伝えします */
-    if(mailNg(r)){
+    if(!shioriMailHasGuide_(r, null) && mailNg(r)){
       var bw = mailNgWhy(r);
       return ['アドレス相違による未送信',
               'ご案内のメールが届いていません' + (bw ? ('（' + bw + '）') : '') +
               '。この件を開いて「宛先を直して送り直す」からお送りください'];
     }
-    /* しおりだけの件は、ご返信をお待ちするものがありません */
-    if(guideOnly(r)){
-      return ['入居のしおりをお送りしました',
-              'ご返信をいただくものはありません。記録として残しています'];
-    }
-
     if(st === '完了'){
       var day = r.doneAt ? (jpDate(String(r.doneAt).slice(0,10)) + ' に完了') : '';
       var why = whyText(r);
@@ -3318,11 +3318,7 @@ body:not(.v-done) #sec-done{ display:none; }
     return t.length ? t.join('・') : 'なし';
   }
 
-  /* ★ 入居のしおりだけをお送りした件 --------------------------------------
-       ご返信をいただくものがありませんので、お送りした時点で「完了」として
-       あつかいます。「未返信」には出さず、督促もいたしません。
-       ※ 期限が来たときの自動の督促メールは、サーバー（GAS）側で止めて
-          いただく必要があります（「サーバー側のお願い.md」をご覧ください）*/
+  /* しおりだけの依頼には督促を出しません。送信や開封は完了の理由にしません。 */
   function guideOnly(r){
     var o = partsOf(r, null);
     if(!(o && o.guide && !o.room && !o.terms)) return false;
@@ -3330,6 +3326,63 @@ body:not(.v-done) #sec-done{ display:none; }
        ふつうの件と同じように「要対応」でお見せします */
     if(String(r.status||'') === '返信済' && Number(r.noCheck||0) > 0) return false;
     return true;
+  }
+
+  /* しおりの表示には管理APIが返した証跡だけを使う。作成日時・完了・返信は証跡ではない。 */
+  function shioriMailHasGuide_(r, d){
+    var p = partsOf(r, d);
+    return !!(p && p.guide);
+  }
+  function shioriMailStamp_(v){
+    if(typeof v !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?(?:Z|[+-]\d{2}:\d{2})$/.test(v)) return '';
+    return Number.isFinite(Date.parse(v)) ? v : '';
+  }
+  function shioriMailView_(r, d){
+    var o = (d && d.shioriMail) || (r && r.shioriMail) || {};
+    var sent = shioriMailStamp_(o.sentAt);
+    var failed = !sent && shioriMailStamp_(o.sendFailedAt);
+    var bounced = !!shioriMailStamp_(o.bouncedAt);
+    /* 旧GASの明示的な不達印だけ互換。汎用mailErrは不達とは限らない。 */
+    if(!bounced && r && (r.bounce === true || /^(?:true|不達)$/i.test(String(r.bounce || '').trim()))) bounced = true;
+    var opened = o.openEvidence === 'non_staff_interaction' && shioriMailStamp_(o.openedAt);
+    return { sent:sent, failed:failed || '', bounced:bounced, bounceAt:shioriMailStamp_(o.bouncedAt), opened:opened || '' };
+  }
+  function shioriMailAttention_(r){
+    if(!shioriMailHasGuide_(r, null)) return false;
+    var v = shioriMailView_(r, null);
+    return !!(v.failed || v.bounced);
+  }
+  function shioriMailJst_(v){
+    if(!v) return '';
+    var iso = new Date(Date.parse(v) + 9 * 3600000).toISOString();
+    return iso.slice(0, 10).replace(/-/g, '/') + ' ' + iso.slice(11, 16);
+  }
+  function shioriMailClock_(v){
+    return v ? shioriMailJst_(v) + '（日本時間）' : '';
+  }
+  /* 送って24時間たっても不達が戻らなければ「届きました」。迷惑メール行きまでは分かりません。 */
+  function shioriMailDelivered_(v){
+    return !!(v.sent && !v.bounced && (Date.now() - Date.parse(v.sent) >= 24 * 3600000));
+  }
+  function shioriMailSummary_(r, d){
+    if(!shioriMailHasGuide_(r, d)) return [];
+    var v = shioriMailView_(r, d);
+    return [
+      v.sent ? '送信済み：' + shioriMailClock_(v.sent) :
+        v.failed ? '送信失敗：' + shioriMailClock_(v.failed) : '送信未確認',
+      v.bounced ? '不達' + (v.bounceAt ? '：' + shioriMailClock_(v.bounceAt) : '') :
+        shioriMailDelivered_(v) ? '届きました（送信から24時間、不達なし）' :
+        v.sent ? '届いたか確認中（送信から24時間まで）' : '不達通知：未確認',
+      v.opened ? '開封済み：' + shioriMailClock_(v.opened) : '開封：まだ'
+    ];
+  }
+  function shioriMailHtml_(r, d, detail){
+    var a = shioriMailSummary_(r, d);
+    if(!a.length) return '';
+    if(!detail) return '<p class="i-desc">' + esc(a.join(' ／ ')) + '</p>';
+    return '<ul aria-label="しおりの送信・不達・閲覧状況">' + a.map(function(t){
+      return '<li>' + esc(t) + '</li>';
+    }).join('') + '</ul><p>「届きました」は、送って24時間、不達のお知らせが戻らなかったことを指します（迷惑メール行きまでは分かりません）。開封済みは、ページを開いて画面にさわった記録で、本人確認ではありません。</p>';
   }
 
   /* ★ メールが届かなかった件（宛先のまちがい）------------------------------
@@ -3355,8 +3408,16 @@ body:not(.v-done) #sec-done{ display:none; }
     var st  = String(r.status || '');
     var chk = Number(r.noCheck || 0);
     /* 届かなかった件は、何よりもさきにお伝えします */
-    if(mailNg(r))  return ['mail', 'ng', 'アドレス相違による未送信', 'ng'];
-    if(guideOnly(r)) return ['check', 'ok', 'しおりの送付ずみ', ''];
+    if(guideOnly(r) || shioriMailAttention_(r)){
+      var q = shioriMailView_(r, null);
+      if(q.bounced) return ['mail', 'ng', 'しおり不達', 'ng'];
+      if(q.failed) return ['mail', 'ng', 'しおり送信失敗', 'ng'];
+      if(q.opened) return ['check', 'ok', 'しおり開封済み', ''];
+      if(shioriMailDelivered_(q)) return ['check', 'ok', 'しおり届きました', ''];
+      if(q.sent) return ['check', 'ok', 'しおり送信済み', ''];
+      return ['mail', '', 'しおり送信未確認', ''];
+    }
+    if(!shioriMailHasGuide_(r, null) && mailNg(r))  return ['mail', 'ng', 'アドレス相違による未送信', 'ng'];
     if(st === '完了'){
       var w = whyTag(r);
       return ['check', 'ok', w[0], w[1]];
@@ -3422,9 +3483,17 @@ body:not(.v-done) #sec-done{ display:none; }
       ev.push({ t: t || '9999/99/99 99:99', i: ev.length, s: side, h: title, b: body || '' });
     };
 
-    add(r.created, 'us', 'ご案内のメールをお送りしました',
-        byLine(r.due ? ('ご返信の期限は ' + jpDate(r.due) + ' です') : '',
-               actWho(d, /依頼をつくった/)));
+    if(shioriMailHasGuide_(r, d)){
+      var sh = shioriMailView_(r, d);
+      add(shioriMailJst_(sh.sent), 'us', 'しおりのメールを送信しました', '');
+      add(shioriMailJst_(sh.failed), 'us', 'しおりのメール送信に失敗しました', '');
+      add(shioriMailJst_(sh.bounceAt), 'them', 'しおりのメールの不達通知が届きました', '');
+      add(shioriMailJst_(sh.opened), 'them', 'しおりの閲覧操作を記録しました', '本人確認ではありません');
+    }else{
+      add(r.created, 'us', 'ご案内のメールをお送りしました',
+          byLine(r.due ? ('ご返信の期限は ' + jpDate(r.due) + ' です') : '',
+                 actWho(d, /依頼をつくった/)));
+    }
 
     if(Number(r.remind || 0) > 0){
       add(r.lastRemind || r.created, 'us', '督促のメールをお送りしました',
@@ -3699,6 +3768,7 @@ body:not(.v-done) #sec-done{ display:none; }
         '<span class="i-tag ' + t[3] + '">' + esc(t[2]) + '</span>' +
         (stl[1] ? ('<p class="i-desc' + (mailNg(r) ? ' ng' : '') + '">' +
                    esc(stl[1]) + '</p>') : '') +
+        shioriMailHtml_(r, null, false) +
       '</div>' +
     '</div>';
   }
@@ -3919,8 +3989,13 @@ body:not(.v-done) #sec-done{ display:none; }
     h.push('<div class="sd-st">' + esc(stl[0]) +
            ((stl[1] && !mailNg(r)) ? ('<span>' + esc(stl[1]) + '</span>') : '') + '</div>');
 
+    h.push(shioriMailHtml_(r, d, true));
+    /* しおりの既存エラーは原因不明なら、宛先相違とは決めつけない。 */
+    if(shioriMailHasGuide_(r, d) && shioriMailAttention_(r)){
+      h.push('<div class="sd-ng"><b>送信結果をご確認ください</b><span>必要に応じて、送信先を確認して送り直してください。</span></div>');
+    }
     /* ★ メールが届かなかった件は、赤いお知らせを出します */
-    if(mailNg(r)){
+    if(!shioriMailHasGuide_(r, d) && mailNg(r)){
       var nw = mailNgWhy(r);
       h.push('<div class="sd-ng"><b>アドレス相違による未送信</b>' +
              '<span>' + esc(r.mail || '') + ' へお送りしましたが、届きませんでした' +
@@ -3930,12 +4005,12 @@ body:not(.v-done) #sec-done{ display:none; }
 
     var acts = [];
     /* 届かなかった件は、送り直しをいちばん前に、目立つ形で出します */
-    if(mailNg(r)){
+    if(mailNg(r) || shioriMailAttention_(r)){
       acts.push('<button class="btn sm act-mail">宛先を直して送り直す</button>');
     }
     if(guideOnly(r)){
       /* しおりだけの件は、督促をいたしません */
-      if(!mailNg(r)){
+      if(!mailNg(r) && !shioriMailAttention_(r)){
         acts.push('<button class="btn sm ghost act-mail">宛先を直して送り直す</button>');
       }
     }else if(!done){
