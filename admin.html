@@ -2,6 +2,7 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
+<meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
 <title>check｜管理</title>
 <style>
@@ -1320,7 +1321,14 @@ body:not(.v-done) #sec-done{ display:none; }
       <!-- ★ きょう、あと何通メールを送れるか -->
       <div class="mail-left hide" id="mail-left"></div>
       <div class="acts">
+        <button type="button" class="abtn" id="draft-link-make" disabled>サイに送るURLを作る</button>
         <button type="button" class="abtn primary" id="new-go">依頼を送る</button>
+      </div>
+      <p class="hint" id="draft-link-status" role="status"></p>
+      <div class="fr hide" id="draft-link-result">
+        <label class="f" for="draft-link-url">管理者用の入力済みURL</label>
+        <input type="url" id="draft-link-url" readonly autocomplete="off" spellcheck="false">
+        <button type="button" class="abtn" id="draft-link-copy">URLをコピー</button>
       </div>
       <div id="made" class="made hide"></div>
     </div>
@@ -1402,8 +1410,9 @@ body:not(.v-done) #sec-done{ display:none; }
   var CFG = window.APP_CONFIG || {};
   /* ★ 画面の版。手直しをするたび、ここを1つ上げてください。
        左下に出ますので、古いものが出ていないか、その場で分かります。 */
-  var APPV = '2026/12/3 ①';
+  var APPV = '2026/12/25 ①';
   var KEY = '';
+  var ADMIN_VERIFIED = false;
   /* ★ v2.9）いま操作している人のお名前。
        完了・取り消し・督促・仲介への連絡のたびに、サーバーへ一緒に送り、
        表の「操作者」「操作履歴」に残します。この端末に覚えます。 */
@@ -1601,6 +1610,7 @@ body:not(.v-done) #sec-done{ display:none; }
     try{ var q = new URLSearchParams(location.search);
          /* ★ 12/11）GAS から中身を読む形（BE・Tailscale がなくても開ける）：admin.html?pk=合言葉 */
          var pk = String(q.get('pk') || '');
+         if(isDraftPk(pk)) return { pk: pk, draft: true };
          if(/^[A-Za-z0-9]{10,40}$/.test(pk)) return { pk: pk };
          var from = String(q.get('from') || ''), id = String(q.get('pre') || '');
          /* 読みに行くのは、この PC（localhost）か Tailscale の中（.ts.net）だけ */
@@ -1609,15 +1619,25 @@ body:not(.v-done) #sec-done{ display:none; }
          return { id: id, from: from }; }
     catch(e){ return null; }
   })();
+  function isDraftPk(value){
+    return typeof value === 'string' && /^d1_[0-9a-f]{64}$/.test(value);
+  }
   var _preDone = false;
   function preGo(){
-    if(_preDone || !PRE) return;
+    if(_preDone || !PRE || (PRE.draft && !ADMIN_VERIFIED)) return;
     _preDone = true;
     var SHPRE_GAS = 'https://script.google.com/macros/s/AKfycbxryy2YABkYL5PMqILMy6LtZkpvzYooBcKW0iXAnEBSOGo3vGbr7geB4-sVN-4-l04/exec';
-    fetch(PRE.pk ? SHPRE_GAS + '?a=shpre&k=' + encodeURIComponent(PRE.pk) : PRE.from + '/api/shiori?id=' + encodeURIComponent(PRE.id), { cache: 'no-store' })
-      .then(function(r){ return r.json(); })
+    // New drafts use the existing authenticated admin API. Old links keep their original reader.
+    var pending = PRE.draft
+      ? post({ action:'shrd', key:KEY, pk:PRE.pk })
+      : fetch(PRE.pk ? SHPRE_GAS + '?a=shpre&k=' + encodeURIComponent(PRE.pk) : PRE.from + '/api/shiori?id=' + encodeURIComponent(PRE.id), { cache: 'no-store' })
+          .then(function(r){ return r.json(); });
+    pending
       .then(function(d){
-        if(!d || !d.ok || !d.pre){ flash('BE からしおりの中身を読めませんでした。手で入れてください。'); return; }
+        if(!d || !d.ok || !d.pre){
+          flash(PRE.draft ? '管理者用の下書きを開けませんでした。発行元に新しいURLを依頼してください。' : 'BE からしおりの中身を読めませんでした。手で入れてください。');
+          return;
+        }
         var v = d.pre;
         show('new');
         function setv(sel, x){ if(x === undefined || x === null) return; var el = $(sel); if(!el) return;
@@ -1634,20 +1654,26 @@ body:not(.v-done) #sec-done{ display:none; }
         try{ picksByArea(); }catch(e){}
         function pickBy(key, word){
           var sl = $('#pick-list select[data-k="' + key + '"]'); if(!sl) return;
-          var o = Array.prototype.filter.call(sl.options, function(x){ return x.text.indexOf(word) >= 0; })[0];
+          if(PRE.draft && !word){ setv('#pick-list select[data-k="' + key + '"]', ''); return; }
+          var o = Array.prototype.filter.call(sl.options, function(x){
+            return PRE.draft ? draftPickLabel(key, x.text) === word : x.text.indexOf(word) >= 0;
+          })[0];
           if(o){ sl.value = o.value; sl.dispatchEvent(new Event('change', { bubbles: true })); }
         }
-        pickBy('ゴミ市', v.garbage || '岡山市');
-        pickBy('破損', v.damage || 'ホープ');
+        pickBy('ゴミ市', PRE.draft ? v.garbage : (v.garbage || '岡山市'));
+        pickBy('破損', PRE.draft ? v.damage : (v.damage || 'ホープ'));
         setv('#f-agco', v.agentCo); setv('#f-agnm', v.agentName); setv('#f-agml', v.agentMail);
         if(v.memo) setv('#f-memo', v.memo);
         if(v.extra) setv('#f-extra', v.extra);
         if(v.parking) parkPut(v.parking);
         if(v.postDial && !dialPut(v.postDial)) flash('集合ポストの番号を選択に入れられませんでした。手で選んでください。');
         try{ attAuto(); }catch(e){}
-        flash('BE のしおりの中身を入れました（' + esc(String(v.bldg || '') + ' ' + String(v.room || '')) + '）。' +
+        flash((PRE.draft ? '保存したしおりの中身を入れました（' : 'BE のしおりの中身を入れました（') +
+              esc(String(v.bldg || '') + ' ' + String(v.room || '')) + '）。' +
               (d.check && d.check.length ? '<br>見てほしいところ：' + d.check.map(esc).join('／') : '') +
-              '<br>中身を確かめてから［作る］を押してください。');
+              (PRE.draft ? '<br>中身を確かめてから［依頼を送る］を押してください。' : '<br>中身を確かめてから［作る］を押してください。'));
+        // Don't rewrite the operator's edits after a draft opens.
+        if(PRE.draft){ goSec('new', true); return; }
         /* ★ 12/11）一覧の表示があとから上へ戻すことがあるので、少しおいて「新規」へ戻します */
         /* ★ 12/11 サイ）スマホでログインのあとメール欄だけ空になった→ ブラウザの自動入力などに上書きされても、空ならもう一度入れます */
         var keepMail = function(){ try{ var em = $('#f-mail'); if(v.mail && em && em.value.trim() !== String(v.mail).trim()) setv('#f-mail', v.mail); }catch(e){} };
@@ -1655,7 +1681,11 @@ body:not(.v-done) #sec-done{ display:none; }
         setTimeout(function(){ try{ keepMail(); goSec('new', true); }catch(e){} }, 1500);
         setTimeout(keepMail, 4000);
       })
-      .catch(function(){ flash(PRE.pk ? 'しおりの中身を読めませんでした（通信）。少しおいて開き直すか、手で入れてください。' : 'BE につながりませんでした（Tailscale がオンか確かめてください）。手で入れてください。'); });
+      .catch(function(){
+        flash(PRE.draft ? '下書きの読み込みに失敗しました。リンクを開き直してください。' :
+          PRE.pk ? 'しおりの中身を読めませんでした（通信）。少しおいて開き直すか、手で入れてください。' :
+          'BE につながりませんでした（Tailscale がオンか確かめてください）。手で入れてください。');
+      });
   }
 
   /* ---- パスワード（ログイン） ----
@@ -1663,6 +1693,8 @@ body:not(.v-done) #sec-done{ display:none; }
      form なので、ブラウザにパスワードを覚えてもらえます。 */
   $('#key-form').addEventListener('submit', function(ev){
     ev.preventDefault();
+    ADMIN_VERIFIED = false;
+    $('#draft-link-make').disabled = true;
     KEY = $('#key').value.trim();
     if(!KEY){ $('#key-err').textContent = 'パスワードを入れてください。'; return; }
     /* ★ v2.9）どなたが操作したかを残すため、お名前もいただきます */
@@ -1694,6 +1726,8 @@ body:not(.v-done) #sec-done{ display:none; }
         $('#key-err').textContent = res.err || '開けませんでした。';
         return;
       }
+      ADMIN_VERIFIED = true;
+      $('#draft-link-make').disabled = false;
       try{ localStorage.setItem('ire_checkin_key', KEY); }catch(e){}
       applyList(res); cacheSave(res, '');
       $('#s-key').classList.add('hide');
@@ -1719,6 +1753,64 @@ body:not(.v-done) #sec-done{ display:none; }
       try{ f.requestSubmit(); }catch(e){ f.dispatchEvent(new Event('submit', { cancelable:true })); }
     }, 0);
   }
+
+  /* 管理者間の手渡し専用。依頼作成、送信、メモ・添付の保存はしない。 */
+  function draftPickLabel(key, label){
+    var text = String(label || '').trim();
+    if(key !== '破損') return text;
+    if(text.indexOf('ホープ少額短期保険') === 0) return 'ホープ少額短期保険';
+    if(text.indexOf('e-Net少額短期保険') === 0) return 'e-Net少額短期保険';
+    return '';
+  }
+  function draftFields(){
+    function val(sel){ return $(sel).value.trim(); }
+    function pickLabel(key){
+      var el = $('#pick-list select[data-k="' + key + '"]');
+      return el && el.value && el.selectedIndex >= 0 ? draftPickLabel(key, el.options[el.selectedIndex].text) : '';
+    }
+    return {
+      bldg:val('#f-bldg'), room:val('#f-room'), name:val('#f-name'),
+      mail:val('#f-mail'), moveIn:val('#f-move'), area:val('#f-area'),
+      postDial:dialText(), parking:parkText(), agentCo:val('#f-agco'),
+      agentName:val('#f-agnm'), agentMail:val('#f-agml'),
+      garbage:pickLabel('ゴミ市'), damage:pickLabel('破損')
+    };
+  }
+  function createDraftLink(){
+    var button = $('#draft-link-make'), status = $('#draft-link-status');
+    if(!ADMIN_VERIFIED || !KEY || button.disabled) return;
+    var pre = draftFields();
+    $('#draft-link-result').classList.add('hide');
+    $('#draft-link-url').value = '';
+    if(!pre.bldg || !pre.room){ status.textContent = '物件名と号室を入れてください。'; return; }
+    button.disabled = true;
+    status.textContent = '管理者用URLを作っています…';
+    post({ action:'shmk', key:KEY, pre:pre }).then(function(res){
+      if(!res || !res.ok || !isDraftPk(res.pk)){
+        status.textContent = 'URLを作れませんでした。入力は残っています。';
+        return;
+      }
+      var u = new URL(location.href);
+      u.search = ''; u.hash = '';
+      u.searchParams.set('pk', res.pk);
+      $('#draft-link-url').value = u.href;
+      $('#draft-link-result').classList.remove('hide');
+      status.textContent = 'このURLは保存時点の内容です。管理者本人にだけ共有してください（24時間有効）。まだ送信していません。';
+    }).catch(function(){
+      status.textContent = '通信できませんでした。入力は残っています。';
+    }).then(function(){ button.disabled = !ADMIN_VERIFIED; });
+  }
+  $('#draft-link-make').addEventListener('click', createDraftLink);
+  $('#draft-link-copy').addEventListener('click', function(){
+    var input = $('#draft-link-url'), status = $('#draft-link-status');
+    if(!input.value) return;
+    function selectForCopy(){ input.focus(); input.select(); status.textContent = 'URLを選択しました。コピーしてください。'; }
+    if(navigator.clipboard && navigator.clipboard.writeText){
+      navigator.clipboard.writeText(input.value).then(function(){
+        status.textContent = '管理者用URLをコピーしました。まだ送信していません。';
+      }, selectForCopy);
+    }else{ selectForCopy(); }
+  });
 
   /* 上のバーのお名前を押すと、変えられます */
   $('#who-b').addEventListener('click', function(){
@@ -1910,18 +2002,24 @@ body:not(.v-done) #sec-done{ display:none; }
   }
   /* 表の文を、選択へ戻します */
   function parkPut(t){
-    var v = String(t || '').split('、');
+    var raw = String(t || '');
+    if(raw.normalize) raw = raw.normalize('NFKC');
+    // GAS also sends strings such as "2 軽・15 普通". Keep unknown
+    // kinds blank rather than inventing a parking condition.
+    var v = raw.split(/[、・,]/);
     function put(seg, noEl, kdEl){
-      var m = /^\s*([^（(]+?)\s*(?:[（(]\s*([^）)]+?)\s*[）)])?\s*$/.exec(String(seg || ''));
-      if(!m){ return; }
-      var no = m[1], kd = m[2] || '';
+      var x = String(seg || '').trim();
+      var m = /^(?:P[\s\-－ー]*)?([0-9]+)(?:\s*\(\s*([^()]+?)\s*\)|\s*(普通車?|軽(?:自動車)?|縦列|機械式))?$/i.exec(x);
+      if(!m && x !== 'なし') return;
+      var no = m ? String(Number(m[1])) : x;
+      var kd = m ? String(m[2] || m[3] || '').trim() : '';
+      if(kd === '普通車') kd = '普通';
+      if(kd === '軽自動車') kd = '軽';
+      if(PARK_KIND.indexOf(kd) === -1) kd = '';
       $(noEl).value = no;
       if($(noEl).value !== no) $(noEl).value = '';
       park2Able();
-      if(!$(kdEl).disabled && kd){
-        $(kdEl).value = kd;
-        if($(kdEl).value !== kd) $(kdEl).value = '';
-      }
+      if(!$(kdEl).disabled) $(kdEl).value = kd;
     }
     put(v[0], '#f-park', '#f-parkt');
     if(v[1]) put(v[1], '#f-park2', '#f-park2t');
